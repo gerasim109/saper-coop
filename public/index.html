@@ -1,0 +1,363 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Кооперативный Сапёр</title>
+  <style>
+    :root {
+      --bg: #ffffff;
+      --card-bg: #f8f9fa;
+      --text: #212529;
+      --cell-bg: #e9ecef;
+      --cell-revealed: #ffffff;
+      --border: #adb5bd;
+      --button-bg: #495057;
+      --button-hover: #343a40;
+      --mine-color: #dc3545;
+    }
+    .dark-theme {
+      --bg: #121212;
+      --card-bg: #1e1e1e;
+      --text: #e0e0e0;
+      --cell-bg: #2d2d2d;
+      --cell-revealed: #1e1e1e;
+      --border: #444;
+      --button-bg: #555;
+      --button-hover: #666;
+      --mine-color: #ff4d4d;
+    }
+    * {
+      margin: 0;
+      padding: 0;
+      box-sizing: border-box;
+    }
+    body {
+      font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      padding: 15px;
+    }
+    .screen {
+      display: none;
+      width: 100%;
+      max-width: 800px;
+      text-align: center;
+    }
+    .active { display: block; }
+    h1 {
+      margin: 20px 0;
+      font-size: 2.2rem;
+    }
+    button {
+      background: var(--button-bg);
+      color: white;
+      border: none;
+      padding: 12px 24px;
+      margin: 10px;
+      border-radius: 8px;
+      font-size: 16px;
+      cursor: pointer;
+    }
+    button:hover {
+      background: var(--button-hover);
+    }
+    input {
+      padding: 10px;
+      margin: 8px;
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      background: var(--card-bg);
+      color: var(--text);
+      width: 80%;
+    }
+    .room-list {
+      background: var(--card-bg);
+      padding: 15px;
+      border-radius: 10px;
+      margin: 20px 0;
+      text-align: left;
+    }
+    .room-item {
+      padding: 10px;
+      border-bottom: 1px solid var(--border);
+      cursor: pointer;
+    }
+    .room-item:hover {
+      background: rgba(100,100,100,0.1);
+    }
+    .lock { color: red; margin-left: 8px; }
+    #game-container {
+      max-width: 100%;
+      overflow: auto;
+      border: 2px solid var(--border);
+      border-radius: 6px;
+      margin: 10px 0;
+      background: var(--card-bg);
+    }
+    #game {
+      display: grid;
+      grid-template-columns: repeat(30, 24px);
+      grid-gap: 1px;
+      background: var(--border);
+      padding: 4px;
+    }
+    .cell {
+      width: 24px;
+      height: 24px;
+      background: var(--cell-bg);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-weight: bold;
+      font-size: 12px;
+      cursor: pointer;
+      user-select: none;
+      border: 1px solid var(--border);
+    }
+    .cell.revealed {
+      background: var(--cell-revealed);
+      border-color: #888;
+    }
+    .cell.flag::after { content: "🚩"; font-size: 10px; }
+    .cell.mine.revealed::after { content: "💣"; color: var(--mine-color); }
+    .modal {
+      position: fixed;
+      top: 0;
+      left: 0;
+      width: 100%;
+      height: 100%;
+      background: rgba(0,0,0,0.7);
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      z-index: 1000;
+    }
+    .modal-content {
+      background: var(--card-bg);
+      padding: 30px;
+      border-radius: 15px;
+      text-align: center;
+      max-width: 400px;
+      border: 1px solid var(--border);
+    }
+  </style>
+</head>
+<body>
+  <!-- Главное меню -->
+  <div id="main-menu" class="screen active">
+    <h1>Кооперативный Сапёр</h1>
+    <button id="createBtn">Создать комнату</button>
+    <button id="joinBtn">Присоединиться</button>
+  </div>
+
+  <!-- Создание комнаты -->
+  <div id="create-screen" class="screen">
+    <h1>Создать комнату</h1>
+    <input type="text" id="roomName" placeholder="Название комнаты" value="Моя комната">
+    <div>
+      <label><input type="checkbox" id="hasPassword"> Пароль</label>
+    </div>
+    <input type="password" id="roomPassword" placeholder="Пароль" style="display:none;">
+    <button id="createStart">Создать</button>
+    <button id="createBack">Назад</button>
+  </div>
+
+  <!-- Присоединение -->
+  <div id="join-screen" class="screen">
+    <h1>Доступные комнаты</h1>
+    <div class="room-list" id="roomList">Загрузка...</div>
+    <button id="joinBack">Назад</button>
+  </div>
+
+  <!-- Игра -->
+  <div id="game-screen" class="screen">
+    <h1>Кооперативный Сапёр</h1>
+    <div id="status">Ожидание игроков...</div>
+    <div id="game-container"><div id="game"></div></div>
+  </div>
+
+  <!-- Модалки -->
+  <div id="errorModal" class="modal" style="display:none;">
+    <div class="modal-content">
+      <div id="errorMessage"></div>
+      <button id="errorOk">OK</button>
+    </div>
+  </div>
+
+  <script src="/socket.io/socket.io.js"></script>
+  <script>
+    const socket = io();
+    let currentRoomId = null;
+    let width = 30, height = 100;
+    let board = [];
+
+    // === ЭКРАНЫ ===
+    function showScreen(id) {
+      document.querySelectorAll('.screen').forEach(el => el.classList.remove('active'));
+      document.getElementById(id).classList.add('active');
+    }
+
+    // === СОЗДАНИЕ КОМНАТЫ ===
+    document.getElementById('hasPassword').addEventListener('change', (e) => {
+      document.getElementById('roomPassword').style.display = e.target.checked ? 'block' : 'none';
+    });
+
+    document.getElementById('createStart').addEventListener('click', () => {
+      const name = document.getElementById('roomName').value.trim();
+      const password = document.getElementById('hasPassword').checked ? 
+        document.getElementById('roomPassword').value : null;
+      if (!name) {
+        showError('Введите название комнаты');
+        return;
+      }
+      socket.emit('createRoom', { name, password });
+    });
+
+    // === ПРИСОЕДИНЕНИЕ ===
+    document.getElementById('joinBtn').addEventListener('click', () => {
+      socket.emit('getRooms');
+      showScreen('join-screen');
+    });
+
+    function renderRoomList(rooms) {
+      const list = document.getElementById('roomList');
+      if (!rooms) {
+        list.textContent = 'Загрузка...';
+        return;
+      }
+      if (rooms.length === 0) {
+        list.innerHTML = '<div>Нет публичных комнат</div>';
+        return;
+      }
+      list.innerHTML = rooms.map(room => 
+        `<div class="room-item" data-id="${room.id}">
+          ${room.name} ${room.hasPassword ? '<span class="lock">🔒</span>' : ''}
+        </div>`
+      ).join('');
+      document.querySelectorAll('.room-item').forEach(el => {
+        el.addEventListener('click', () => {
+          const id = el.dataset.id;
+          const room = rooms.find(r => r.id === id);
+          if (room.hasPassword) {
+            const pass = prompt(`Пароль для "${room.name}":`);
+            if (pass === null) return;
+            socket.emit('joinRoom', { roomId: id, password: pass });
+          } else {
+            socket.emit('joinRoom', { roomId: id });
+          }
+        });
+      });
+    }
+
+    // === ИГРОВАЯ ЛОГИКА ===
+    function initBoard() {
+      const gameEl = document.getElementById('game');
+      gameEl.innerHTML = '';
+      gameEl.style.gridTemplateColumns = `repeat(${width}, 24px)`;
+      board = [];
+      for (let y = 0; y < height; y++) {
+        const row = [];
+        for (let x = 0; x < width; x++) {
+          const cell = document.createElement('div');
+          cell.className = 'cell';
+          cell.dataset.x = x;
+          cell.dataset.y = y;
+          cell.addEventListener('click', () => {
+            socket.emit('reveal', { roomId: currentRoomId, x, y });
+          });
+          cell.addEventListener('contextmenu', (e) => {
+            e.preventDefault();
+            socket.emit('toggleFlag', { roomId: currentRoomId, x, y });
+          });
+          gameEl.appendChild(cell);
+          row.push(cell);
+        }
+        board.push(row);
+      }
+    }
+
+    function updateCell(x, y, isRevealed, isFlagged, value) {
+      const cell = board[y][x];
+      cell.className = 'cell';
+      if (isRevealed) {
+        cell.classList.add('revealed');
+        if (value === -1) {
+          cell.classList.add('mine');
+        } else if (value > 0) {
+          cell.textContent = value;
+          cell.classList.add(`cell-${value}`);
+        }
+      } else if (isFlagged) {
+        cell.classList.add('flag');
+      }
+    }
+
+    // === СОБЫТИЯ СОКЕТА ===
+    socket.on('init', (data) => {
+      currentRoomId = data.roomId;
+      width = data.width;
+      height = data.height;
+      initBoard();
+      data.revealed.forEach(pos => {
+        const [x, y] = pos.split(',').map(Number);
+        updateCell(x, y, true, false, 0);
+      });
+      data.flagged.forEach(pos => {
+        const [x, y] = pos.split(',').map(Number);
+        updateCell(x, y, false, true, 0);
+      });
+      showScreen('game-screen');
+      document.getElementById('status').textContent = 'Игра началась!';
+    });
+
+    socket.on('roomList', (rooms) => {
+      renderRoomList(rooms);
+    });
+
+    socket.on('joinError', (msg) => {
+      showError(msg);
+    });
+
+    socket.on('reveal', (cells) => {
+      cells.forEach(cell => {
+        updateCell(cell.x, cell.y, true, false, cell.value);
+      });
+    });
+
+    socket.on('flagUpdate', ({ x, y, flagged }) => {
+      updateCell(x, y, false, flagged, 0);
+    });
+
+    socket.on('gameOver', (data) => {
+      document.getElementById('status').textContent = data.winner ? 
+        '✅ Победа!' : '💥 Проигрыш!';
+      if (!data.winner && data.mines) {
+        data.mines.forEach(pos => {
+          const [x, y] = pos.split(',').map(Number);
+          updateCell(x, y, true, false, -1);
+        });
+      }
+    });
+
+    // === УПРАВЛЕНИЕ ===
+    document.getElementById('createBtn').addEventListener('click', () => showScreen('create-screen'));
+    document.getElementById('createBack').addEventListener('click', () => showScreen('main-menu'));
+    document.getElementById('joinBack').addEventListener('click', () => showScreen('main-menu'));
+    document.getElementById('errorOk').addEventListener('click', () => {
+      document.getElementById('errorModal').style.display = 'none';
+    });
+
+    function showError(msg) {
+      document.getElementById('errorMessage').textContent = msg;
+      document.getElementById('errorModal').style.display = 'flex';
+    }
+
+    // Загрузка списка при открытии
+    socket.emit('getRooms');
+  </script>
+</body>
+</html>
